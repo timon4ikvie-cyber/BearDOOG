@@ -6,7 +6,7 @@
 const crypto = require('crypto'), fs = require('fs'), http = require('http'), path = require('path'), zlib = require('zlib');
 const { BOT_TOKEN, ADMIN_ID, PORT = 3000 } = process.env;
 if (!BOT_TOKEN) throw new Error('Укажите BOT_TOKEN');
-const CHANNEL = process.env.CHANNEL || '@BearDropNews', FREE_COOLDOWN_H = 24, WEBAPP_URL = process.env.WEBAPP_URL || 'https://beardoog.onrender.com/';
+const CHANNEL = process.env.CHANNEL || '@BearDropNews', FREE_COOLDOWN_H = 24, WEBAPP_URL = process.env.WEBAPP_URL || '';
 if (!WEBAPP_URL) console.warn('WEBAPP_URL не задан: кнопка «Открыть» в /start не появится');
 const FREEW = [24, 18, 14, 11, 9, 7, 5, 4, 3, 2, 1.5, 1, 0.5]; // шансы 1..13, должны совпадать с index.html
 const UNW = [19.5, 15, 12, 10, 8, 7, 6, 5, 4, 3, 2.5, 2, 1.5, 1.5, 1, 1, 0.7, 0.3]; // шансы 3..20, должны совпадать с index.html
@@ -37,7 +37,7 @@ db.sup = db.sup || {};         // игроки, которые ввели /suppo
 db.supR = db.supR || {};       // админ отвечает на обращение: { adminId: id обращения }
 db.banner = db.banner || null; // баннер на главном экране: { id, text, code, t }
 db.tix = db.tix || {};         // обращения: { id: { id, uid, who, text, t, mid, st: open|replied|ignored } }
-const ITEM_KEYS = ['Polar_Bear', 'Football_Bear', 'Bear_New_Year', 'Easter_Bear', 'Pink_Bear', 'Bear_Zombie', 'Bear_Terrorist', 'Clover', 'King_Dog', 'Tama_Rainbow', 'Tama_Silver', 'Gift_Heart', 'Gift_Teddy', 'Gift_Box', 'Gift_Cake', 'Gift_Bouquet', 'Gift_Rocket', 'Gift_Champagne', 'Gift_Trophy', 'Gift_Diamond']; // как в index.html
+const ITEM_KEYS = Object.keys(BASE_ITEMS); // каталог совпадает с index.html
 const CASE_DIR = path.join(__dirname, 'cases'); fs.mkdirSync(CASE_DIR, { recursive: true });
 const GIFT_DIR = path.join(__dirname, 'gifts'); fs.mkdirSync(GIFT_DIR, { recursive: true });
 const touched = new Set(), touchedW = new Set(), ser = new Map(), wdIdx = new Map();
@@ -77,14 +77,6 @@ setInterval(() => {                                      // резервная �
   try { const f = path.join(DATA_DIR, 'backup.db'); fs.rmSync(f, { force: true }); SQL.exec(`VACUUM INTO '${f.replace(/'/g, "''")}'`); } catch (e) { console.error('backup:', e.message); }
 }, 6 * 3600e3).unref();
 const WEBKEY = crypto.createHmac('sha256', 'WebAppData').update(BOT_TOKEN).digest();
-// Вход из обычного браузера: Telegram Login Widget -> подписанный токен сессии на 30 дней (без хранения на сервере)
-const WEBLOGIN_KEY = crypto.createHash('sha256').update(BOT_TOKEN).digest(), WEBSESS = crypto.createHmac('sha256', 'WebSession').update(BOT_TOKEN).digest();
-let BOT_USERNAME = (process.env.BOT_USERNAME || '').replace(/^@/, '');
-const safeEq = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
-const mkWebToken = u => {
-  const p = Buffer.from(JSON.stringify({ id: u.id, first_name: u.first_name, username: u.username, photo_url: u.photo_url, exp: Date.now() + 30 * 864e5 })).toString('base64url');
-  return 'web.' + p + '.' + crypto.createHmac('sha256', WEBSESS).update(p).digest('hex');
-};
 const RL = new Map(), busy = new Set(), IMG = new Map(), LC = {};   // лимиты, блокировки, кэш картинок, кэш списков кейсов/подарков
 const limited = id => { const n = Date.now(), a = (RL.get(id) || []).filter(t => n - t < 10000); a.push(n); RL.set(id, a); return a.length > 40; };
 setInterval(() => { const n = Date.now(); for (const [k, v] of RL) if (n - v[v.length - 1] > 10000) RL.delete(k); }, 30000).unref();
@@ -100,14 +92,92 @@ const addWd = w => {
   return w.id;
 };
 const U = id => { touched.add(String(id)); save(); return db.users[id] || (db.users[id] = { credit: 0, paid: 0, charges: [] }); };
-const GAME_DEFAULT = { bal: 0, inv: [], opened: 0, spent: 0, ut: 0, uw: 0, promos: [], wd: [], nid: 1, migrated: false };
+const GAME_DEFAULT = { bal: 0, inv: [], opened: 0, spent: 0, ut: 0, uw: 0, promos: [], wd: [], nid: 1, force: '', migrated: false };
 const gameOf = r => { const g = r.game ||= { ...GAME_DEFAULT, inv: [], promos: [], wd: [] }; for (const [k,v] of Object.entries(GAME_DEFAULT)) if (g[k] === undefined) g[k] = Array.isArray(v) ? [] : v; return g; };
 const BASE_ITEMS = {
-  Polar_Bear:['Polar Bear','gray',50], Football_Bear:['Football Bear','green',50], Bear_New_Year:['New Year Bear','blue',50],
-  Easter_Bear:['Easter Bear','purple',50], Pink_Bear:['Pink Bear','pink',50], Bear_Zombie:['Zombie Bear','red',50],
-  Bear_Terrorist:['Terrorist Bear','gold',50], Clover:['Lucky Clover','lucky',900], King_Dog:['King Dog','nft',1300],
-  Tama_Rainbow:['Rainbow Tama','nft',700], Tama_Silver:['Silver Tama','nft',700],
-  Gift_Heart:['Heart','gray',15], Gift_Teddy:['Teddy Bear','gray',15], Gift_Box:['Gift Box','green',25], Gift_Cake:['Cake','blue',50], Gift_Bouquet:['Bouquet','blue',50], Gift_Rocket:['Rocket','blue',50], Gift_Champagne:['Champagne','blue',50], Gift_Trophy:['Trophy','purple',100], Gift_Diamond:['Diamond','purple',100]
+  "Polar_Bear": ["Polar Bear", "gray", 50],
+  "Football_Bear": ["Football Bear", "green", 50],
+  "Bear_New_Year": ["New Year Bear", "blue", 50],
+  "Easter_Bear": ["Easter Bear", "purple", 50],
+  "Pink_Bear": ["Pink Bear", "pink", 50],
+  "Bear_Zombie": ["Zombie Bear", "red", 50],
+  "Bear_Terrorist": ["Terrorist Bear", "gold", 50],
+  "Clover": ["Lucky Clover", "lucky", 900],
+  "King_Dog": ["King Dog", "nft", 1300],
+  "Tama_Rainbow": ["Rainbow Tama", "nft", 700],
+  "Tama_Silver": ["Silver Tama", "nft", 700],
+  "Gift_Heart": ["Heart", "gray", 15],
+  "Gift_Teddy": ["Teddy Bear", "gray", 15],
+  "Gift_Box": ["Gift Box", "green", 25],
+  "Gift_Cake": ["Cake", "blue", 50],
+  "Gift_Bouquet": ["Bouquet", "blue", 50],
+  "Gift_Rocket": ["Rocket", "blue", 50],
+  "Gift_Champagne": ["Champagne", "blue", 50],
+  "Gift_Trophy": ["Trophy", "purple", 100],
+  "Gift_Diamond": ["Diamond", "purple", 100],
+  "Lantern": ["Lantern", "nft", 459],
+  "Popsicle": ["Popsicle", "nft", 459],
+  "Pool_Float": ["Pool Float", "nft", 459],
+  "Backpack": ["Backpack", "nft", 459],
+  "Mood_Pack": ["Mood Pack", "nft", 512],
+  "Ice_Snake": ["Ice Snake", "nft", 450],
+  "Funny_Poop": ["Funny Poop", "nft", 459],
+  "March_8": ["8 March", "nft", 420],
+  "Xmas_Stocking": ["Xmas Stocking", "nft", 459],
+  "Candy_Cane": ["Candy Cane", "nft", 459],
+  "Glitter_Clover": ["Glitter Clover", "nft", 459],
+  "Fresh_Socks": ["Fresh Socks", "nft", 459],
+  "Snake_Box": ["Snake Box", "nft", 400],
+  "Happy_Bday": ["Happy B-Day", "nft", 459],
+  "Santa_Snake": ["Santa Snake", "nft", 459],
+  "Cherry_Cake": ["Cherry Cake", "nft", 459],
+  "Spring_Basket": ["Spring Basket", "nft", 525],
+  "Mosque_Moon": ["Mosque Moon", "nft", 523],
+  "Cookie_Heart": ["Cookie Heart", "nft", 459],
+  "Light_Sword": ["Light Sword", "nft", 551],
+  "Jester_Hat": ["Jester Hat", "nft", 450],
+  "Money_Bouquet": ["Money Bouquet", "nft", 459],
+  "Party_Sparkler": ["Party Sparkler", "nft", 459],
+  "Vintage_Cigar": ["Vintage Cigar", "nft", 1305],
+  "Heart_Key": ["Heart Key", "nft", 525],
+  "Birthday_Cake": ["Birthday Cake", "nft", 459],
+  "Gold_Medal": ["Gold Medal", "nft", 459],
+  "Magic_Book": ["Magic Book", "nft", 459],
+  "Ginger_Cookie": ["Ginger Cookie", "nft", 459],
+  "Space_Rocket": ["Space Rocket", "nft", 459],
+  "Jar_of_Hearts": ["Jar of Hearts", "nft", 459],
+  "Moon_Pendant": ["Moon Pendant", "nft", 564],
+  "Spy_Agaric": ["Spy Agaric", "nft", 605],
+  "Peony_Bouquet": ["Peony Bouquet", "nft", 483],
+  "Desk_Calendar": ["Desk Calendar", "nft", 459],
+  "Jolly_Chimp": ["Jolly Chimp", "nft", 656],
+  "Tama_Gadget": ["Tama Gadget", "nft", 459],
+  "Evil_Eye": ["Evil Eye", "nft", 728],
+  "Love_Bag": ["Love Bag", "nft", 718],
+  "Cat_Heart": ["Cat Heart", "nft", 1115],
+  "Spiced_Wine": ["Spiced Wine", "nft", 459],
+  "Bunny_Pudding": ["Bunny Pudding", "nft", 787],
+  "Easter_Egg": ["Easter Egg", "nft", 459],
+  "Big_Year": ["Big Year", "nft", 430],
+  "Holiday_Drink": ["Holiday Drink", "nft", 459],
+  "Lucky_Pot": ["Lucky Pot", "nft", 459],
+  "Lol_Pop": ["Lol Pop", "nft", 459],
+  "Jack_in_the_Box": ["Jack-in-the-Box", "nft", 459],
+  "Winter_Wreath": ["Winter Wreath", "nft", 459],
+  "Star_Notepad": ["Star Notepad", "nft", 459],
+  "Ink_Pen": ["Ink Pen", "nft", 656],
+  "Sakura_Flower": ["Sakura Flower", "nft", 879],
+  "Santa_Hat": ["Santa Hat", "nft", 643],
+  "Hex_Pot": ["Hex Pot", "nft", 459],
+  "Bow_Tie": ["Bow Tie", "nft", 485],
+  "Snow_Globe": ["Snow Globe", "nft", 643],
+  "Witch_Hat": ["Witch Hat", "nft", 491],
+  "Surfboard": ["Surfboard", "nft", 512],
+  "Bunny_Muffin": ["Bunny Muffin", "nft", 784],
+  "Berry_Box": ["Berry Box", "nft", 787],
+  "Candle": ["Candle", "nft", 459],
+  "Hanging_Star": ["Hanging Star", "nft", 787],
+  "Top_Hat": ["Top Hat", "nft", 820]
 };
 const itemMeta = k => {
   if (BASE_ITEMS[k]) { const [n,r,v] = BASE_ITEMS[k]; return { k,n,r,v }; }
@@ -119,16 +189,7 @@ const addGameItem = (g,k) => { const m=itemMeta(k); if(!m) return null; const x=
 const weighted = list => { const sum=list.reduce((a,x)=>a+(+x.w||0),0); let z=Math.random()*sum; for(const x of list){z-=+x.w||0;if(z<0)return x;} return list[list.length-1]; };
 const gameSnapshot = r => { const g=gameOf(r); return {bal:g.bal,inv:g.inv,opened:g.opened,spent:g.spent,ut:g.ut,uw:g.uw,promos:g.promos,wd:g.wd,nid:g.nid,force:g.force||'',paid:r.paid||0}; };
 
-const hasWebApp = rm => !!rm && Array.isArray(rm.inline_keyboard) && rm.inline_keyboard.some(row => row.some(x => x && x.web_app));
-const withPlay = (m, b) => {                           // к каждому исходящему сообщению добавляем кнопку «Играть» (мини-апп)
-  if (!WEBAPP_URL || !b || !(m === 'sendMessage' || m === 'sendPhoto' || m === 'editMessageText')) return b;
-  if (b.reply_markup && !Array.isArray(b.reply_markup.inline_keyboard)) return b;   // reply-клавиатуры и т.п. не трогаем
-  if (hasWebApp(b.reply_markup)) return b;             // кнопка уже есть (например «Открыть» в /start)
-  const row = [{ text: '🎮 Играть', web_app: { url: WEBAPP_URL } }];
-  return { ...b, reply_markup: { inline_keyboard: [...(b.reply_markup ? b.reply_markup.inline_keyboard : []), row] } };
-};
 const tg = async (m, b, n = 0) => {                     // при лимите Telegram (429) ждём retry_after и повторяем
-  b = withPlay(m, b);
   const r = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${m}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b), signal: AbortSignal.timeout(m === 'getUpdates' ? 60000 : 15000)
   }).then(r => r.json());
@@ -138,11 +199,6 @@ const tg = async (m, b, n = 0) => {                     // при лимите T
 
 // Проверка подписи initData от Telegram
 function auth(init) {
-  if (typeof init === 'string' && init.startsWith('web.')) {       // сессия из браузера
-    const [, p, sig] = init.split('.'); if (!p || !sig) return null;
-    if (!safeEq(sig, crypto.createHmac('sha256', WEBSESS).update(p).digest('hex'))) return null;
-    try { const u = JSON.parse(Buffer.from(p, 'base64url').toString()); return u.exp > Date.now() && Number.isSafeInteger(u.id) ? u : null; } catch { return null; }
-  }
   const p = new URLSearchParams(init || ''), h = p.get('hash'); p.delete('hash');
   const str = [...p].map(([k, v]) => k + '=' + v).sort().join('\n');
   const key = WEBKEY;
@@ -156,27 +212,13 @@ const bannerFor = uid => {
   if (!p || p.used.includes(uid) || (p.max && p.used.length >= p.max)) return null;
   return { id: b.id, text: b.text, code: b.code, c: p.c, k: p.k || '' };
 };
-const findUser = t => {                                   // игрок по Telegram ID или @username (должен хотя бы раз открыть игру)
-  t = String(t || '').trim().replace(/^@/, ''); if (!t) return null;
-  if (/^\d+$/.test(t)) return db.users[t] ? { id: t, rec: db.users[t] } : null;
-  const low = t.toLowerCase(), id = Object.keys(db.users).find(i => String(db.users[i].uname || '').toLowerCase() === low);
-  return id ? { id, rec: db.users[id] } : null;
-};
-const giveGift = (to, k) => {
-  const m = itemMeta(k); if (!m || m.coin) return { err: 'Подарок не найден' };
-  const f = findUser(to); if (!f) return { err: 'Игрок не найден (он должен хотя бы раз открыть игру)' };
-  const o = U(f.id); addGameItem(gameOf(o), k); saveNow();
-  say(f.id, `🎁 Вы получили подарок: <b>${ESC(m.n)}</b>\nОн уже в вашем инвентаре.`, play('🎮 Открыть игру'));
-  return { name: m.n, to: f.id };
-};
 const notify = t => ADMIN_ID && tg('sendMessage', { chat_id: ADMIN_ID, text: t });
 
 const handle = async (q, s) => {
-  s.setHeader('X-Content-Type-Options', 'nosniff'); s.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  s.setHeader('X-Content-Type-Options', 'nosniff'); s.setHeader('Referrer-Policy', 'no-referrer');
   if (q.method !== 'GET' && q.method !== 'POST') { s.writeHead(405); return s.end(); }
   if (q.method === 'GET') {
     const pth = q.url.split('?')[0];
-    if (pth === '/api/config') { s.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return s.end(JSON.stringify({ bot: BOT_USERNAME })); }
     if (pth === '/health') { s.writeHead(200, { 'Content-Type': 'text/plain' }); return s.end('ok'); }
     const im = /^\/(gimg\/g\d+|cimg\/\d+)$/.exec(pth);   // картинки: кэш в памяти + ETag
     if (im) {
@@ -207,20 +249,13 @@ const handle = async (q, s) => {
     s.writeHead(200); s.end(); processUpdate(d); return;
   }
   const out = o => { s.writeHead(200, { 'Content-Type': 'application/json' }); s.end(JSON.stringify(o)); };
-  if (q.url === '/api/weblogin') {                      // проверка данных Telegram Login Widget
-    const w = d.data && typeof d.data === 'object' && !Array.isArray(d.data) ? d.data : {}, hash = String(w.hash || '');
-    const str = Object.keys(w).filter(k => k !== 'hash').sort().map(k => k + '=' + w[k]).join('\n');
-    if (!hash || !safeEq(hash, crypto.createHmac('sha256', WEBLOGIN_KEY).update(str).digest('hex')) || !(Date.now() / 1000 - Number(w.auth_date) < 86400) || !/^\d{1,15}$/.test(String(w.id)))
-      return out({ ok: false, err: 'Не удалось войти через Telegram' });
-    const user = { id: Number(w.id), first_name: String(w.first_name || '').slice(0, 64), username: String(w.username || '').slice(0, 64), photo_url: /^https:\/\//.test(String(w.photo_url || '')) ? String(w.photo_url).slice(0, 300) : '' };
-    return out({ ok: true, token: mkWebToken(user), user });
-  }
   const u = auth(d.initData); if (!u || !u.id) return out({ ok: false, err: 'Нет авторизации' });
   if (limited(u.id)) return out({ ok: false, err: 'Слишком много запросов, подождите' });
   const r = U(u.id), who = `${u.first_name || ''} ${u.username ? '@' + u.username : ''} (id ${u.id})`;
+  if (u.username && r.username !== u.username) { r.username = u.username; save(); }
+  if (u.first_name && r.first_name !== u.first_name) { r.first_name = u.first_name; save(); }
 
   const isAdm = !!ADMIN_ID && String(u.id) === String(ADMIN_ID);
-  if ((r.uname || '') !== (u.username || '')) { r.uname = u.username || ''; touched.add(String(u.id)); }
   const game = gameOf(r);
   if (q.url === '/api/game/migrate') {
     if (!game.migrated) {
@@ -240,17 +275,17 @@ const handle = async (q, s) => {
   if (q.url === '/api/game/open') {
     const id=String(d.case||''), count=Math.max(1,Math.min(5,Math.floor(+d.count)||1));
     let price=0,list=[];
-    if(id==='bear'){price=50;list=[['Polar_Bear',25.6],['Football_Bear',16],['Bear_New_Year',7],['Easter_Bear',3.5],['Pink_Bear',1.2],['Bear_Zombie',.4],['Bear_Terrorist',.2],['coin25',22],['coin30',15],['coin35',9],['Clover',.1]] .map(([k,w])=>({k,w}));}
-    else if(id==='nft'){price=1400;list=[{k:'Clover',w:60},{k:'Tama_Rainbow',w:12.5},{k:'Tama_Silver',w:12.5},{k:'King_Dog',w:15}];}
+    if(id==='bear'){price=50;list=[['Polar_Bear',30],['Football_Bear',18],['Bear_New_Year',7],['Easter_Bear',2.5],['Pink_Bear',.5],['Bear_Zombie',.1],['Bear_Terrorist',.03],['Clover',.02],['coin25',22],['coin30',15],['coin35',9]].map(([k,w])=>({k,w}));}
+    else if(id==='nft'){price=1400;list=[{k:'Clover',w:5},{k:'Tama_Rainbow',w:47.25},{k:'Tama_Silver',w:47.25},{k:'King_Dog',w:.5}];}
     else if(/^c\d+$/.test(id)){const c=db.cases[+id.slice(1)];if(!c)return out({ok:false,err:'Кейс не найден'});price=c.p;list=c.d||[];}
     else return out({ok:false,err:'Неизвестный кейс'});
     if(!Array.isArray(list)||!list.length||list.reduce((a,x)=>a+(+x.w||0),0)<=0)return out({ok:false,err:'В кейсе пока нет призов'});
     if(list.some(x=>x.k&&!itemMeta(x.k)))return out({ok:false,err:'Приз кейса недоступен'});
     if(game.bal<price*count)return out({ok:false,err:'Не хватает звёзд'});
     const rewards=[];game.bal-=price*count;game.opened+=count;game.spent+=price*count;
+    const forced = game.force && itemMeta(game.force) ? game.force : ''; game.force = '';
     for(let i=0;i<count;i++){
-      let d0=weighted(list); let m;
-      if(isAdm&&game.force&&itemMeta(game.force)){d0={k:game.force};game.force='';}   // гарантированный дроп для админа (один раз)
+      const d0=(i===0 && forced) ? {k:forced,w:1} : weighted(list); let m;
       if(d0.k)m=itemMeta(d0.k);
       else m={k:'coin'+Math.max(1,Math.floor(+d0.v||1)),n:'Звёзды',r:'gold',v:Math.max(1,Math.floor(+d0.v||1)),coin:true};
       if(m.coin)game.bal+=m.v; else {const inv=addGameItem(game,m.k);rewards.push({...m,id:inv.id});continue;}
@@ -270,7 +305,7 @@ const handle = async (q, s) => {
     if(!tm||found.length!==ids.length||(!found.length&&!bet))return out({ok:false,err:'Некорректная попытка'});
     if(bet>game.bal)return out({ok:false,err:'Недостаточно звёзд'});
     let sum=bet;for(const x of found){const m=itemMeta(x.k);if(!m)return out({ok:false,err:'Предмет недоступен'});sum+=m.v;}
-    const chance=Math.min(75,Math.round(sum/tm.v*.8*1000)/10);if(!(chance>0))return out({ok:false,err:'Шанс равен нулю'});
+    const chance=Math.min(50,Math.round(sum/tm.v*.8*1000)/10);if(!(chance>0))return out({ok:false,err:'Шанс равен нулю'});
     const win=Math.random()*100<chance;game.bal-=bet;game.inv=game.inv.filter(x=>!ids.includes(x.id));game.ut++;
     if(win){game.uw++;const x=addGameItem(game,target);}
     saveNow();return out({ok:true,win,chance,game:gameSnapshot(r)});
@@ -278,20 +313,25 @@ const handle = async (q, s) => {
   if (q.url === '/api/game/admin-balance') {
     if(!isAdm)return out({ok:false,err:'Нет доступа'});const v=Math.max(0,Math.min(10000000,Math.floor(+d.value||0)));game.bal=v;saveNow();return out({ok:true,game:gameSnapshot(r)});
   }
-  if (q.url === '/api/game/admin-force') {               // админ выбирает предмет, который выпадет в следующем открытом кейсе ('' = сброс)
-    if(!isAdm)return out({ok:false,err:'Нет доступа'});
-    const k=String(d.k||''); if(k){const m=itemMeta(k);if(!m||m.coin)return out({ok:false,err:'Предмет не найден'});}
-    game.force=k;saveNow();return out({ok:true,game:gameSnapshot(r)});
-  }
-  if (q.url === '/api/game/admin-give') {                // админ выдаёт подарок/NFT любому игроку по ID или @username
-    if(!isAdm)return out({ok:false,err:'Нет доступа'});
-    const res=giveGift(String(d.to||''),String(d.k||''));
-    return out(res.err?{ok:false,err:res.err}:{ok:true,name:res.name,to:res.to});
-  }
   if (q.url === '/api/game/admin-gift') {
     if(!isAdm)return out({ok:false,err:'Нет доступа'});
     const k=String(d.k||''),m=itemMeta(k);if(!m||m.coin)return out({ok:false,err:'Подарок не найден'});
     const item=addGameItem(game,k);saveNow();return out({ok:true,item,game:gameSnapshot(r)});
+  }
+  if (q.url === '/api/game/admin-force') {
+    if(!isAdm)return out({ok:false,err:'Нет доступа'});
+    const k=String(d.k||'');if(k&&!itemMeta(k))return out({ok:false,err:'Подарок не найден'});
+    game.force=k;saveNow();return out({ok:true,game:gameSnapshot(r)});
+  }
+  if (q.url === '/api/game/admin-give') {
+    if(!isAdm)return out({ok:false,err:'Нет доступа'});
+    const raw=String(d.to||'').trim().replace(/^@/,'');const k=String(d.k||'');const m=itemMeta(k);
+    if(!m||m.coin)return out({ok:false,err:'Подарок не найден'});
+    let uid=/^\d+$/.test(raw)?raw:Object.keys(db.users).find(id=>String(db.users[id].username||'').toLowerCase()===raw.toLowerCase());
+    if(!uid||!db.users[uid])return out({ok:false,err:'Игрок не найден. Он должен хотя бы один раз открыть приложение.'});
+    const targetUser=U(uid),targetGame=gameOf(targetUser);addGameItem(targetGame,k);saveNow();
+    const name=targetUser.first_name||raw;notify(`🎁 Администратор выдал ${m.n} игроку ${name} (id ${uid})`);
+    return out({ok:true,name:m.n,to:targetUser.username?'@'+targetUser.username:uid});
   }
 
   if (q.url === '/api/gifts' || q.url === '/api/cases') {   // список один для всех - собираем раз в 5 секунд
@@ -384,7 +424,15 @@ const handle = async (q, s) => {
 
   if (q.url === '/api/withdraw') {
     if ((wdIdx.get(String(u.id)) || []).filter(w => w.st === 'pending').length >= 20) return out({ ok: false, err: 'Слишком много заявок в обработке' });
-    if (d.kind === 'stars') return out({ ok: false, err: 'Вывод звёзд отключён' });
+    if (d.kind === 'stars') {
+      const a = Math.floor(d.amount);
+      if (!(a >= 1)) return out({ ok: false, err: 'Неверная сумма' });
+      if (a > r.paid || a > game.bal) return out({ ok: false, err: 'Недостаточно доступных для вывода звёзд (доступно ' + Math.min(r.paid, game.bal) + ')' });
+      r.paid -= a; game.bal -= a;
+      const id = addWd({ uid: u.id, kind: 'stars', a, who }); saveNow();
+      notify(`Вывод звёзд: ${a} ⭐\nИгрок: ${who}\nЗаявка #${id}`);
+      return out({ ok: true, paid: r.paid, id, game: gameSnapshot(r) });
+    }
     if (d.kind === 'items' && Array.isArray(d.items) && d.items.length) {
       if (d.items.some(n => /bear/i.test(String(n))) || (Array.isArray(d.keys) && d.keys.some(k => /bear/i.test(String(k))))) return out({ ok: false, err: 'Лимитированные мишки невозможно вывести, но можно их продать' });
       const ids = Array.isArray(d.ids) ? d.ids.map(Number).filter(Number.isSafeInteger) : [];
@@ -407,7 +455,6 @@ http.createServer((q, s) => handle(q, s).catch(e => {
   if (!s.headersSent) s.writeHead(500, { 'Content-Type': 'application/json' });
   s.end(JSON.stringify({ ok: false, err: 'Ошибка сервера' }));
 })).listen(PORT, () => console.log('Порт', PORT));
-if (!BOT_USERNAME) tg('getMe', {}).then(x => { if (x.ok && x.result.username) BOT_USERNAME = x.result.username; }).catch(() => {});   // имя бота нужно для кнопки входа в браузере
 
 // Приветствие по /start
 const START_TEXT = [
@@ -461,7 +508,7 @@ const PUBLIC_CMDS = [
 const ADMIN_CMDS = [
   ['admin', 'Команды администратора'], ['botstats', 'Статистика'], ['wdlist', 'Заявки на вывод'],
   ['done', 'Заявка выполнена: /done ID'], ['cancel', 'Отменить заявку: /cancel ID'], ['promos', 'Список промокодов'],
-  ['promo_new', '/promo_new КОД ЗВЁЗДЫ [ЛИМИТ]'], ['banner', 'Баннер с промокодом на главном экране'], ['banner_off', 'Убрать баннер'], ['newcase', 'Добавить кейс пошагово'], ['newgift', 'Добавить подарок пошагово'], ['give', 'Выдать подарок игроку: /give ID|@username подарок'], ['gifts', 'Список добавленных подарков'], ['delgift', 'Удалить подарок: /delgift g1'], ['giftprice', 'Цена подарка: /giftprice g1 ЦЕНА'], ['cases', 'Список кейсов'], ['delcase', 'Удалить кейс: /delcase ID'], ['caseprice', 'Цена кейса: /caseprice ID ЦЕНА'], ['promo_del', '/promo_del КОД'], ['broadcast', 'Рассылка: /broadcast текст']
+  ['promo_new', '/promo_new КОД ЗВЁЗДЫ [ЛИМИТ]'], ['banner', 'Баннер с промокодом на главном экране'], ['banner_off', 'Убрать баннер'], ['newcase', 'Добавить кейс пошагово'], ['newgift', 'Добавить подарок пошагово'], ['gifts', 'Список добавленных подарков'], ['delgift', 'Удалить подарок: /delgift g1'], ['giftprice', 'Цена подарка: /giftprice g1 ЦЕНА'], ['cases', 'Список кейсов'], ['delcase', 'Удалить кейс: /delcase ID'], ['caseprice', 'Цена кейса: /caseprice ID ЦЕНА'], ['promo_del', '/promo_del КОД'], ['broadcast', 'Рассылка: /broadcast текст']
 ];
 const setupCommands = async () => {
   if (WEBAPP_URL) await tg('setChatMenuButton', { menu_button: { type: 'web_app', text: '🎮 Играть', web_app: { url: WEBAPP_URL } } }).catch(() => {});
@@ -482,13 +529,11 @@ const wdFinish = (id, act) => {                      // как /api/wd/done и /
 
 
 // ----- Кейсы из бота -----
-const ITEM_NAMES = { Polar_Bear: 'Polar Bear', Football_Bear: 'Football Bear', Bear_New_Year: 'New Year Bear', Easter_Bear: 'Easter Bear', Pink_Bear: 'Pink Bear', Bear_Zombie: 'Zombie Bear', Bear_Terrorist: 'Terrorist Bear', Clover: 'Lucky Clover', King_Dog: 'King Dog', Tama_Rainbow: 'Rainbow Tama', Tama_Silver: 'Silver Tama', Gift_Heart: 'Heart', Gift_Teddy: 'Teddy Bear', Gift_Box: 'Gift Box', Gift_Cake: 'Cake', Gift_Bouquet: 'Bouquet', Gift_Rocket: 'Rocket', Gift_Champagne: 'Champagne', Gift_Trophy: 'Trophy', Gift_Diamond: 'Diamond' };
+const ITEM_NAMES = Object.fromEntries(Object.entries(BASE_ITEMS).map(([k, v]) => [k, v[0]]));
 const nrm = x => String(x).toLowerCase().replace(/[^a-z0-9а-я]/g, '');
 const ITEM_LOOKUP = {}; ITEM_KEYS.forEach(k => { ITEM_LOOKUP[nrm(k)] = k; ITEM_LOOKUP[nrm(ITEM_NAMES[k] || k)] = k; });
 const registerGift = g => { if (!ITEM_KEYS.includes(g.k)) ITEM_KEYS.push(g.k); ITEM_NAMES[g.k] = g.n; ITEM_LOOKUP[nrm(g.k)] = g.k; ITEM_LOOKUP[nrm(g.n)] = g.k; };
 Object.values(db.gifts).forEach(registerGift);
-// Подарки из маркета Telegram (как в index.html): ключ, название, цена; выдаются через /give, в кейсы не входят
-[['Lantern','Lantern',459],['Popsicle','Popsicle',459],['Pool_Float','Pool Float',459],['Backpack','Backpack',459],['Mood_Pack','Mood Pack',512],['Ice_Snake','Ice Snake',450],['Funny_Poop','Funny Poop',459],['March_8','8 March',420],['Xmas_Stocking','Xmas Stocking',459],['Candy_Cane','Candy Cane',459],['Glitter_Clover','Glitter Clover',459],['Fresh_Socks','Fresh Socks',459],['Snake_Box','Snake Box',400],['Happy_Bday','Happy B-Day',459],['Santa_Snake','Santa Snake',459],['Cherry_Cake','Cherry Cake',459],['Spring_Basket','Spring Basket',525],['Mosque_Moon','Mosque Moon',523],['Cookie_Heart','Cookie Heart',459],['Light_Sword','Light Sword',551],['Jester_Hat','Jester Hat',450],['Money_Bouquet','Money Bouquet',459],['Party_Sparkler','Party Sparkler',459],['Vintage_Cigar','Vintage Cigar',1305],['Heart_Key','Heart Key',525],['Birthday_Cake','Birthday Cake',459],['Gold_Medal','Gold Medal',459],['Magic_Book','Magic Book',459],['Ginger_Cookie','Ginger Cookie',459],['Space_Rocket','Space Rocket',459],['Jar_of_Hearts','Jar of Hearts',459],['Moon_Pendant','Moon Pendant',564],['Spy_Agaric','Spy Agaric',605],['Peony_Bouquet','Peony Bouquet',483],['Desk_Calendar','Desk Calendar',459],['Jolly_Chimp','Jolly Chimp',656],['Tama_Gadget','Tama Gadget',459],['Evil_Eye','Evil Eye',728],['Love_Bag','Love Bag',718],['Cat_Heart','Cat Heart',1115],['Spiced_Wine','Spiced Wine',459],['Bunny_Pudding','Bunny Pudding',787],['Easter_Egg','Easter Egg',459],['Big_Year','Big Year',430],['Holiday_Drink','Holiday Drink',459],['Lucky_Pot','Lucky Pot',459],['Lol_Pop','Lol Pop',459],['Jack_in_the_Box','Jack-in-the-Box',459],['Winter_Wreath','Winter Wreath',459],['Star_Notepad','Star Notepad',459],['Ink_Pen','Ink Pen',656],['Sakura_Flower','Sakura Flower',879],['Santa_Hat','Santa Hat',643],['Hex_Pot','Hex Pot',459],['Bow_Tie','Bow Tie',485],['Snow_Globe','Snow Globe',643],['Witch_Hat','Witch Hat',491],['Surfboard','Surfboard',512],['Bunny_Muffin','Bunny Muffin',784],['Berry_Box','Berry Box',787],['Candle','Candle',459],['Hanging_Star','Hanging Star',787],['Top_Hat','Top Hat',820]].forEach(([k, n, v]) => { BASE_ITEMS[k] = [n, 'nft', v]; registerGift({ k, n }); });
 const newcaseHelp = () => ['<b>Новый кейс</b>', '', '<b>Пошагово:</b> отправьте /newcase и отвечайте на вопросы бота.', '', '<b>Одним сообщением:</b> отправьте картинку кейса (лучше файлом PNG, тогда фон прозрачный) с подписью:', '<code>/newcase Название | цена | приз шанс, приз шанс</code>', '', 'Пример:', '<code>/newcase Gold Case | 200 | Polar_Bear 50, Clover 10, 100⭐ 40</code>', '', 'Приз - название подарка или сумма звёзд (например 100⭐). Шансы в процентах, сумма сама приводится к 100%.', '', 'Подарки: ' + ITEM_KEYS.map(k => `<code>${ESC(ITEM_NAMES[k] || k)}</code>`).join(', ')].join('\n');
 const imgOf = m => {
   if (m.photo && m.photo.length) return { id: m.photo[m.photo.length - 1].file_id, ct: 'image/jpeg', size: 0 };
@@ -711,7 +756,7 @@ async function onCommand(msg) {
     case 'free': return say(chat, ['<b>Бесплатные кейсы</b>', '', cdLine('Free Case', r.free) + ` (нужна подписка на ${ESC(CHANNEL)})`, cdLine('Username Case', r.un) + ' (нужен @Beardrop_rbot в имени профиля)'].join('\n'), playBtn);
     case 'balance': {
       const mine = db.wds.filter(w => String(w.uid) === String(uid) && w.st === 'pending').length;
-      return say(chat, ['<b>Ваш аккаунт</b>', '', `Начислено на сервере всего: ${r.credit} ⭐`, `Заявок в обработке: ${mine}`, '', 'Текущий баланс и инвентарь смотрите в приложении.'].join('\n'), playBtn);
+      return say(chat, ['<b>Ваш аккаунт</b>', '', `Начислено на сервере всего: ${r.credit} ⭐`, `Доступно к выводу звёзд: ${r.paid} ⭐`, `Заявок в обработке: ${mine}`, '', 'Текущий баланс и инвентарь смотрите в приложении.'].join('\n'), playBtn);
     }
     case 'wd': {
       const l = db.wds.filter(w => String(w.uid) === String(uid)).slice(-5).reverse();
@@ -747,7 +792,7 @@ async function onCommand(msg) {
     case 'admin': return say(chat, ['<b>Команды администратора</b>', '', ...ADMIN_CMDS.map(([c, d]) => `/${c} — ${ESC(d)}`)].join('\n'));
     case 'botstats': {
       const us = Object.values(db.users);
-      return say(chat, ['<b>Статистика</b>', '', `Игроков: ${us.length}`, `Пополнено всего: ${us.reduce((a, x) => a + (x.paid || 0), 0)} ⭐`, `Заявок в обработке: ${db.wds.filter(w => w.st === 'pending').length}`, `Промокодов: ${Object.keys(db.promos).length}`].join('\n'));
+      return say(chat, ['<b>Статистика</b>', '', `Игроков: ${us.length}`, `Пополнено всего: ${us.reduce((a, x) => a + (x.paid || 0), 0)} ⭐ (доступно к выводу)`, `Заявок в обработке: ${db.wds.filter(w => w.st === 'pending').length}`, `Промокодов: ${Object.keys(db.promos).length}`].join('\n'));
     }
     case 'wdlist': {
       const l = db.wds.filter(w => w.st === 'pending').slice(-20).reverse();
@@ -809,12 +854,6 @@ async function onCommand(msg) {
       const [i, p] = arg.split(/\s+/), c = db.cases[Math.floor(+i)], price = Math.floor(+p);
       if (!c || !(price >= 1 && price <= 1e6)) return say(chat, 'Формат: /caseprice ID ЦЕНА, например /caseprice 1 150');
       c.p = price; save(); return say(chat, `Цена кейса #${c.id} «${ESC(c.n)}»: ${price} ⭐`);
-    }
-    case 'give': {
-      const mm = /^(\S+)\s+([\s\S]+)$/.exec(arg), k = mm && ITEM_LOOKUP[nrm(mm[2])];
-      if (!mm || !k) return say(chat, 'Формат: /give ID|@username подарок\nНапример: /give 123456789 King_Dog\nПодарки: ' + ITEM_KEYS.map(x => `<code>${ESC(ITEM_NAMES[x] || x)}</code>`).join(', '));
-      const x = giveGift(mm[1], k);
-      return say(chat, x.err || `✅ «${ESC(x.name)}» выдан игроку ${x.to}.`);
     }
     case 'newgift': {
       db.wiz[uid] = { kind: 'gift', step: 'gname', img: imgOf(msg) || null }; save();
